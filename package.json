@@ -1,0 +1,36 @@
+{
+  "name": "openclaw-stepup",
+  "version": "0.1.0",
+  "description": "External, health-gated, incremental OpenClaw upgrade supervisor. Steps through every stable release in order, gates on real gateway health at each hop, and pinpoints the exact version that breaks your setup.",
+  "type": "module",
+  "bin": {
+    "openclaw-stepup": "./bin/openclaw-stepup.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "author": "Hussein (hussein1362)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hussein1362/openclaw-stepup.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hussein1362/openclaw-stepup/issues"
+  },
+  "homepage": "https://github.com/hussein1362/openclaw-stepup#readme",
+  "keywords": [
+    "openclaw",
+    "upgrade",
+    "updater",
+    "incremental",
+    "health-gate",
+    "cli"
+  ]
+}
