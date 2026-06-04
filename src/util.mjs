@@ -2,6 +2,7 @@
 // The stepper NEVER imports openclaw internals. It only shells out.
 
 import { execFile } from "node:child_process";
+import { basename } from "node:path";
 
 const STABLE_RE = /^\d{4}\.\d{1,2}\.\d{1,2}$/;
 
@@ -54,6 +55,25 @@ export async function runJson(cmd, args = [], opts = {}) {
     // leave json null; caller inspects ok
   }
   return { ok: r.code === 0 && json !== null, json, raw: r.stdout, code: r.code, stderr: r.stderr };
+}
+
+// The stepup CLI accepts either an OpenClaw profile name ("noura") or a state
+// directory path ("~/.openclaw-noura"). OpenClaw's own --profile flag expects
+// the profile name, so normalize paths before shelling out.
+export function profileName(profile) {
+  if (!profile) return null;
+  const raw = String(profile).replace(/\/+$/, "");
+  if (!raw.includes("/")) return raw;
+  const base = basename(raw);
+  if (base === ".openclaw" || base === "openclaw") return null;
+  if (base.startsWith(".openclaw-")) return base.slice(".openclaw-".length);
+  if (base.startsWith("openclaw-")) return base.slice("openclaw-".length);
+  return base;
+}
+
+export function openclawArgs(profile, args = []) {
+  const name = profileName(profile);
+  return name ? ["--profile", name, ...args] : args;
 }
 
 // --- tiny structured logger (terminal-primary, per spec) ---

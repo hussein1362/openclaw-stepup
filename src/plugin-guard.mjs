@@ -19,7 +19,7 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
-import { run, runJson, cmpVersion } from "./util.mjs";
+import { run, runJson, cmpVersion, openclawArgs } from "./util.mjs";
 
 // An installed plugin counts as "externalized npm" — and thus in guard scope —
 // when its source path runs through an npm node_modules tree under the profile.
@@ -65,8 +65,8 @@ function readInstalledVersion(plugin) {
 }
 
 // Enumerate in-scope externalized plugins with their resolved versions.
-export async function inventory() {
-  const r = await runJson("openclaw", ["plugins", "list", "--json"]);
+export async function inventory({ profile = null } = {}) {
+  const r = await runJson("openclaw", openclawArgs(profile, ["plugins", "list", "--json"]));
   if (!r.ok || !Array.isArray(r.json?.plugins)) {
     throw new Error(`Could not read plugin list (exit ${r.code}).`);
   }
@@ -121,18 +121,18 @@ export async function resolvePluginTarget(npmName, hopVersion) {
 }
 
 // Layer 1 install — pinned, exact, never floating.
-export async function installPinned(npmName, version, { dryRun = false } = {}) {
+export async function installPinned(npmName, version, { dryRun = false, profile = null } = {}) {
   const spec = `${npmName}@${version}`;
   if (dryRun) return { spec, dryRun: true, code: 0 };
-  const r = await run("openclaw", ["plugins", "install", spec, "--pin", "--force"]);
+  const r = await run("openclaw", openclawArgs(profile, ["plugins", "install", spec, "--pin", "--force"]));
   return { spec, dryRun: false, code: r.code, stderr: r.stderr };
 }
 
 // Layer 2 — pre-flight assertion AFTER plugin updates, BEFORE restart.
 // Re-read installed versions; if ANY in-scope plugin resolved AHEAD of hop, fail.
 // Returns { ok, ahead:[], behind:[], unresolved:[], details:[] }.
-export async function assertNotAhead(hopVersion) {
-  const inv = await inventory();
+export async function assertNotAhead(hopVersion, { profile = null } = {}) {
+  const inv = await inventory({ profile });
   const ahead = [];
   const behind = [];
   const unresolved = [];
@@ -157,6 +157,10 @@ export async function assertNotAhead(hopVersion) {
 // Layer 3 helper — used by the health gate. A plugin ahead of OR behind the
 // gateway is drift; ahead is never green. Returns the same shape as assertNotAhead
 // but the gate treats ANY non-empty ahead/behind/unresolved as not-green.
-export async function driftAgainst(gatewayVersion) {
-  return assertNotAhead(gatewayVersion);
+export async function driftAgainst(gatewayVersion, { profile = null } = {}) {
+  const d = await assertNotAhead(gatewayVersion, { profile });
+  return {
+    ...d,
+    ok: d.ahead.length === 0 && d.behind.length === 0 && d.unresolved.length === 0,
+  };
 }

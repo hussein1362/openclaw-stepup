@@ -13,10 +13,10 @@ const HELP = `openclaw-stepup — step OpenClaw through every stable release, ga
 gateway health at each hop, and pinpoint the exact version that breaks your setup.
 
 Usage:
-  openclaw-stepup --profile <path> [options]
+  openclaw-stepup --profile <name|path> [options]
 
 Required:
-  --profile <path>        OpenClaw profile dir (e.g. ~/.openclaw-noura)
+  --profile <name|path>   OpenClaw profile name or dir (e.g. noura or ~/.openclaw-noura)
 
 Target:
   --to <version|latest>   Target version (default: latest stable; prompts to confirm)

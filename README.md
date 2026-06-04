@@ -30,14 +30,20 @@ internals — it only shells out to `npm` and `openclaw` as child processes.
 node bin/openclaw-stepup.mjs --profile ~/.openclaw-noura --dry-run
 ```
 
+`--profile` accepts either a profile name (`noura`) or the profile state
+directory (`~/.openclaw-noura`). OpenClaw subprocesses are scoped back to that
+profile before inspecting plugins, restarting the gateway, or polling health.
+
 ## The health gate (the entire product)
 
 Each hop, after install + restart, it **polls until all-green** (not a fixed
 sleep), with a timeout ceiling. Green = ALL of:
 
 - **gateway** — process up + RPC responds (`openclaw status --json`)
-- **channels** — every *configured* channel is running (`openclaw channels status --probe --json`).
-  Not-linked channels are correctly ignored.
+- **channels** — every required configured channel account is running
+  (`openclaw channels status --probe --json`). Not-linked pairing accounts are
+  correctly ignored, so `whatsapp:default` can remain unlinked while
+  `whatsapp:noura-moi` is still required.
 - **drift** — externalized plugins match the gateway version **bidirectionally**.
   A plugin *ahead* of the gateway is never green.
 
@@ -72,7 +78,7 @@ touched**.
 ## CLI
 
 ```
-openclaw-stepup --profile <path> [options]
+openclaw-stepup --profile <name|path> [options]
 
   --to <version|latest>          target (default latest; prompts to confirm)
   --mode <incremental|direct>    incremental (default) | single jump

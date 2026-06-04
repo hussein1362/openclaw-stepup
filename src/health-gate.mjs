@@ -11,15 +11,15 @@
 // The gate only requires CONFIGURED channels to be running. Otherwise it would
 // halt forever on a legitimately-unlinked channel.
 
-import { run, runJson } from "./util.mjs";
+import { runJson, openclawArgs } from "./util.mjs";
 import { driftAgainst } from "./plugin-guard.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- individual checks: each returns { name, green, detail } ---
 
-async function checkGateway() {
-  const r = await runJson("openclaw", ["status", "--json", "--timeout", "10000"]);
+async function checkGateway(profile = null) {
+  const r = await runJson("openclaw", openclawArgs(profile, ["status", "--json", "--timeout", "10000"]));
   if (!r.ok || !r.json) {
     return { name: "gateway", green: false, detail: `status --json failed (exit ${r.code})` };
   }
@@ -32,18 +32,53 @@ async function checkGateway() {
   };
 }
 
-async function checkChannels() {
-  const r = await runJson("openclaw", ["channels", "status", "--probe", "--json", "--timeout", "15000"]);
+async function checkChannels(profile = null) {
+  const r = await runJson("openclaw", openclawArgs(profile, ["channels", "status", "--probe", "--json", "--timeout", "15000"]));
   if (!r.ok || !r.json?.channels) {
     return { name: "channels", green: false, detail: `channels status failed (exit ${r.code})` };
   }
   const bad = [];
   const configured = [];
-  for (const [id, c] of Object.entries(r.json.channels)) {
-    if (!c.configured) continue; // not-linked channels are not a failure
-    configured.push(id);
-    if (!c.running) bad.push(`${id}(${c.lastError || "not running"})`);
+
+  if (r.json.channelAccounts && typeof r.json.channelAccounts === "object") {
+    for (const [channelId, accounts] of Object.entries(r.json.channelAccounts)) {
+      if (!Array.isArray(accounts)) continue;
+      for (const account of accounts) {
+        if (account.enabled === false || !account.configured) continue;
+        const accountId = account.accountId || "default";
+        const id = `${channelId}:${accountId}`;
+
+        // Pairing/unlinked accounts are intentionally configured but not required.
+        // Example: whatsapp:default can stay unlinked while whatsapp:noura-moi is live.
+        const notLinked =
+          account.statusState === "not-linked" ||
+          (account.linked === false && /not linked/i.test(account.lastError || ""));
+        if (notLinked) continue;
+
+        configured.push(id);
+        const disconnected = Object.hasOwn(account, "connected") && account.connected === false;
+        const unhealthy =
+          account.healthState &&
+          !["healthy", "running", "connected"].includes(String(account.healthState).toLowerCase());
+        if (!account.running || disconnected || account.restartPending || unhealthy) {
+          const reason =
+            account.lastError ||
+            (account.restartPending ? "restart pending" : "") ||
+            (disconnected ? "disconnected" : "") ||
+            account.healthState ||
+            "not running";
+          bad.push(`${id}(${reason})`);
+        }
+      }
+    }
+  } else {
+    for (const [id, c] of Object.entries(r.json.channels)) {
+      if (!c.configured) continue; // not-linked channels are not a failure
+      configured.push(id);
+      if (!c.running) bad.push(`${id}(${c.lastError || "not running"})`);
+    }
   }
+
   if (configured.length === 0) {
     return { name: "channels", green: true, detail: "no configured channels (nothing to require)" };
   }
@@ -54,11 +89,11 @@ async function checkChannels() {
   };
 }
 
-async function checkDrift(gatewayVersion) {
+async function checkDrift(gatewayVersion, profile = null) {
   if (!gatewayVersion) {
     return { name: "drift", green: false, detail: "no gateway version to compare against yet" };
   }
-  const d = await driftAgainst(gatewayVersion);
+  const d = await driftAgainst(gatewayVersion, { profile });
   if (d.ok) {
     return { name: "drift", green: true, detail: `clean vs ${gatewayVersion} (${d.details.length} plugin(s))` };
   }
@@ -70,18 +105,18 @@ async function checkDrift(gatewayVersion) {
 }
 
 // Run one full evaluation. requiredChecks: Set/array of "gateway","channels","drift".
-export async function evaluate(requiredChecks = ["gateway", "channels", "drift"]) {
+export async function evaluate(requiredChecks = ["gateway", "channels", "drift"], { profile = null } = {}) {
   const req = new Set(requiredChecks);
   const results = [];
 
   let gatewayVersion = null;
   if (req.has("gateway") || req.has("drift")) {
-    const g = await checkGateway();
+    const g = await checkGateway(profile);
     gatewayVersion = g.version || null;
     if (req.has("gateway")) results.push(g);
   }
-  if (req.has("channels")) results.push(await checkChannels());
-  if (req.has("drift")) results.push(await checkDrift(gatewayVersion));
+  if (req.has("channels")) results.push(await checkChannels(profile));
+  if (req.has("drift")) results.push(await checkDrift(gatewayVersion, profile));
 
   const green = results.every((r) => r.green);
   return { green, results, gatewayVersion };
@@ -93,6 +128,7 @@ export async function pollHealth({
   timeoutSec = 300,
   pollSec = 5,
   requiredChecks = ["gateway", "channels", "drift"],
+  profile = null,
   onTick = null,
 } = {}) {
   const start = Date.now();
@@ -102,7 +138,7 @@ export async function pollHealth({
 
   while (true) {
     attempt++;
-    lastEval = await evaluate(requiredChecks);
+    lastEval = await evaluate(requiredChecks, { profile });
     const elapsedMs = Date.now() - start;
     if (onTick) onTick({ attempt, elapsedMs, eval: lastEval });
     if (lastEval.green) return { green: true, elapsedMs, lastEval };

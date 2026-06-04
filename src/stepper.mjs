@@ -5,7 +5,7 @@
 // Per-hop: backup → install gateway → pin plugins → assert-not-ahead →
 //          restart → GATE(health) → green? next : HALT (no auto-rollback).
 
-import { run, log, cmpVersion } from "./util.mjs";
+import { run, log, openclawArgs } from "./util.mjs";
 import { backup, humanSize } from "./backup.mjs";
 import { inventory, resolvePluginTarget, installPinned, assertNotAhead } from "./plugin-guard.mjs";
 import { pollHealth } from "./health-gate.mjs";
@@ -22,8 +22,8 @@ async function installGateway(hopVersion, { dryRun }) {
 }
 
 // Pin every in-scope externalized plugin to the hop (or behind-or-equal). Never float up.
-async function pinPlugins(hopVersion, { dryRun, notify }) {
-  const inv = await inventory();
+async function pinPlugins(hopVersion, { dryRun, profile }) {
+  const inv = await inventory({ profile });
   const report = [];
   for (const p of inv) {
     if (!p.npmName) {
@@ -34,7 +34,7 @@ async function pinPlugins(hopVersion, { dryRun, notify }) {
     if (decision.action === "halt") {
       return { ok: false, halt: `Plugin "${p.id}": ${decision.reason}`, report };
     }
-    const res = await installPinned(p.npmName, decision.target, { dryRun });
+    const res = await installPinned(p.npmName, decision.target, { dryRun, profile });
     report.push({ id: p.id, spec: res.spec, action: decision.action });
     if (dryRun) log.dim(`   [dry-run] pin ${res.spec} (${decision.action})`);
     else if (res.code !== 0) {
@@ -44,12 +44,12 @@ async function pinPlugins(hopVersion, { dryRun, notify }) {
   return { ok: true, report };
 }
 
-async function restartGateway({ dryRun }) {
+async function restartGateway({ dryRun, profile }) {
   if (dryRun) {
-    log.dim("   [dry-run] openclaw gateway restart");
+    log.dim(`   [dry-run] openclaw ${openclawArgs(profile, ["gateway", "restart"]).join(" ")}`);
     return { ok: true };
   }
-  const r = await run("openclaw", ["gateway", "restart"]);
+  const r = await run("openclaw", openclawArgs(profile, ["gateway", "restart"]));
   return { ok: r.code === 0, code: r.code, stderr: r.stderr };
 }
 
@@ -100,7 +100,7 @@ export async function runUpgrade(plan, opts) {
     }
 
     // 3. Pin plugins (never float above hop).
-    const pin = await pinPlugins(hop, { dryRun, notify });
+    const pin = await pinPlugins(hop, { dryRun, profile });
     if (!pin.ok) {
       await notify(`${label}: plugin guard HALT — ${pin.halt}\nRestore:\n${b.restoreCommand}`, "halt");
       return { ok: false, haltedAt: hop, reason: pin.halt, restore: b.restoreCommand };
@@ -108,7 +108,7 @@ export async function runUpgrade(plan, opts) {
 
     // 4. Layer-2 pre-flight: assert no plugin ended up AHEAD before we restart.
     if (!dryRun) {
-      const a = await assertNotAhead(hop);
+      const a = await assertNotAhead(hop, { profile });
       if (!a.ok) {
         const why =
           (a.ahead.length ? `AHEAD: ${a.ahead.map((p) => `${p.id}@${p.version}`).join(", ")} ` : "") +
@@ -119,7 +119,7 @@ export async function runUpgrade(plan, opts) {
     }
 
     // 5. Restart gateway.
-    const rs = await restartGateway({ dryRun });
+    const rs = await restartGateway({ dryRun, profile });
     if (!rs.ok) {
       await notify(`${label}: gateway restart FAILED. HALTED.\nRestore:\n${b.restoreCommand}`, "halt");
       return { ok: false, haltedAt: hop, reason: "gateway restart failed", restore: b.restoreCommand };
@@ -133,6 +133,7 @@ export async function runUpgrade(plan, opts) {
         timeoutSec: gateTimeout,
         pollSec: gatePoll,
         requiredChecks,
+        profile,
         onTick: ({ attempt, elapsedMs, eval: e }) => {
           const failing = e.results.filter((r) => !r.green).map((r) => r.name);
           log.dim(`   gate poll #${attempt} (${Math.round(elapsedMs / 1000)}s): ${e.green ? "ALL GREEN" : "waiting on " + failing.join(",")}`);
